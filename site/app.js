@@ -1,7 +1,9 @@
+import { historySeries, summarizeSeries } from "./history.mjs";
 import {
   FILTER_KEYS,
   PAGE_SIZES,
   choiceValues,
+  configKey,
   groupOffers,
   isStale,
   ageInDays,
@@ -38,6 +40,9 @@ const columnLabels = {
 
 let state = parseState(window.location.search);
 const expanded = new Set();
+let priceHistory;
+const historicalKeys = new Set();
+let historyConfig = null;
 const $ = (id) => document.getElementById(id);
 const moneyFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
@@ -208,6 +213,11 @@ function groupRow(group, dataset) {
     cell("place", place(best)),
     cell("seen", money(best.lowest_seen_usd)),
   ]);
+  if (priceHistory && historicalKeys.has(group.key)) {
+    const trend = element("button", { type: "button", className: "more", textContent: "Price history" });
+    trend.addEventListener("click", () => showHistory(group));
+    row.querySelector(".price").append(element("br"), trend);
+  }
   const rows = [row];
   if (isOpen) {
     const id = `stores-${group.key.replace(/[^a-z0-9]/gi, "-")}`;
@@ -276,6 +286,56 @@ function render(dataset, { keepFocus = "", keepToggle = "" } = {}) {
   }
 }
 
+// ---- History ---------------------------------------------------------------
+function showHistory(group) {
+  historyConfig = group;
+  $("history-title").textContent = [group.best.model, group.best.generation && "Gen " + group.best.generation,
+    group.best.size, group.best.color].filter(Boolean).join(" · ");
+  $("history-variant").value = group.key;
+  $("history-dialog").showModal();
+  renderHistory();
+}
+
+function setupHistory() {
+  const variants = new Map();
+  for (const row of Object.values(priceHistory.variants)) variants.set(configKey(row), row);
+  for (const key of variants.keys()) historicalKeys.add(key);
+  const select = $("history-variant");
+  select.replaceChildren(...[...variants].sort((a, b) => a[0].localeCompare(b[0])).map(([key, row]) =>
+    element("option", { value: key, textContent: [row.model, row.generation && "Gen " + row.generation, row.size, row.color].filter(Boolean).join(" · ") })));
+  $("open-history").hidden = variants.size === 0;
+  $("open-history").addEventListener("click", () => {
+    const key = select.value;
+    if (variants.has(key)) showHistory({ key, best: variants.get(key) });
+  });
+  select.addEventListener("change", () => {
+    const key = select.value;
+    if (!variants.has(key)) return;
+    historyConfig = { key, best: variants.get(key) };
+    $("history-title").textContent = [historyConfig.best.model, historyConfig.best.generation && "Gen " + historyConfig.best.generation,
+      historyConfig.best.size, historyConfig.best.color].filter(Boolean).join(" · ");
+    renderHistory();
+  });
+}
+
+function renderHistory() {
+  if (!historyConfig) return;
+  const days = Number($("history-days").value);
+  const points = historySeries(priceHistory, historyConfig.key, days);
+  const summary = summarizeSeries(points);
+  $("history-summary").textContent = summary
+    ? `${summary.count} observed weekly prices · Latest ${money(summary.latest.price)} (${summary.latest.date}) · Period low ${money(summary.lowest.price)} (${summary.lowest.date})`
+    : "No verified price observations in this period.";
+  const observed = points.filter((p) => p.price !== null);
+  const maximum = Math.max(...observed.map((p) => p.price));
+  $("history-points").replaceChildren(...points.map((point) => {
+    const bar = element("span", { className: "history-bar" });
+    bar.style.width = point.price === null ? "0" : `${100 * point.price / maximum}%`;
+    return element("li", {}, [element("time", { textContent: point.date }), bar,
+      element("strong", { textContent: point.price === null ? "No verified quote" : money(point.price) })]);
+  }));
+}
+
 // ---- Header ----------------------------------------------------------------
 
 function formatUpdated(value) {
@@ -311,6 +371,15 @@ async function main() {
   buildHeaders(dataset);
   buildPager(dataset);
   render(dataset);
+  $("history-days").addEventListener("change", renderHistory);
+  $("history-close").addEventListener("click", () => $("history-dialog").close());
+  try {
+    const response = await fetch("data/history.json");
+    if (response.ok) {
+      const candidate = await response.json();
+      if (candidate.schema_version === 1 && candidate.variants && candidate.scans) { priceHistory = candidate; setupHistory(); render(dataset); }
+    }
+  } catch { /* History is optional; the current offers remain usable. */ }
 }
 
 main().catch((error) => {

@@ -82,3 +82,23 @@ model, generation, size, color, and state. It does not contact Trek or Locally.
 `TRACKER_ENABLED=false` makes every command exit before any network request.
 `LOCALLY_API_TOKEN` is optional and unset by default. The normal scan uses
 public pages and does not need it.
+
+### Weekly history and monthly catalog refresh
+
+The weekly scan records a dated nationwide minimum per UPC in
+`site/data/history.json`, starting with the previous published verified scan.
+The website can browse 30-, 90- and 365-day observations, including configurations
+that have no quote today. Missing observations are not a claim of no inventory.
+The existing recorded all-time lows remain in the price dataset. No historical
+prices are invented or interpolated.
+
+On the first weekly run of each UTC month, `scripts/refresh-catalog.py` searches
+the ten existing families in the US Trek catalog, reads variants and checks new
+UPC identities with Locally. Additions are append-only (old clearance models and
+colors remain). Catalog parsing/identity errors fail the refresh closed and the
+existing watch catalog is scanned instead. The watermark is recorded only
+after a successful refresh; a failed refresh is retried on the next weekly run.
+Changes to the catalog and history are pushed only after the existing nationwide
+publication gate passes and a fresh dataset is produced. Catalog search coverage
+depends on Trek's current search results; it is not a guarantee every unpublished
+product is visible.

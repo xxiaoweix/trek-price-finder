@@ -28,6 +28,14 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: python -m pip install .
+      - name: Refresh US catalog once per month
+        id: catalog
+        continue-on-error: true
+        run: python scripts/refresh-catalog.py
+      - name: Preserve previous verified price snapshot
+        run: |
+          python scripts/price-history.py site/data/prices.json site/data/history.json
+          python -c 'import json; print(json.load(open("site/data/prices.json"))["updated_at"])' > /tmp/previous-price-timestamp
       - name: Scan top sellers
         run: |
           set -euo pipefail
@@ -37,6 +45,10 @@ jobs:
             --out site/data/prices.json \
             --no-resume \
             --fail-on-partial
+      - name: Record successful price history
+        run: |
+          python -c 'import json; from datetime import datetime; before=datetime.fromisoformat(open("/tmp/previous-price-timestamp").read().strip()); after=datetime.fromisoformat(json.load(open("site/data/prices.json"))["updated_at"]); assert after > before, "Price scan did not produce a fresh dataset"'
+          python scripts/price-history.py site/data/prices.json site/data/history.json
       - uses: actions/upload-artifact@v6
         with:
           name: trek-top-sellers-${{ github.run_id }}
@@ -46,7 +58,11 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site/data/prices.json
+          git add site/data/prices.json site/data/history.json config/trek/top-sellers.yaml
+          if [[ -f config/trek/catalog-refresh.json ]]; then git add config/trek/catalog-refresh.json; fi
           git diff --cached --quiet && exit 0
           git commit -m "Update Trek top-seller prices"
           git push
+      - name: Report catalog discovery warning
+        if: steps.catalog.outcome == 'failure'
+        run: echo "::warning::Monthly catalog discovery failed; existing catalog was preserved. Review refresh-catalog logs."
