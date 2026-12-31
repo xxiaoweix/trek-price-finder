@@ -86,7 +86,8 @@ public pages and does not need it.
 ### Weekly history and monthly catalog refresh
 
 The weekly scan records a dated nationwide minimum per UPC in
-`site/data/history.json`, starting with the previous published verified scan.
+`site/data/history.json`, backfilled from previously committed verified nationwide snapshots the first
+time the history is created.
 The website can browse 30-, 90- and 365-day observations, including configurations
 that have no quote today. Missing observations are not a claim of no inventory.
 The existing recorded all-time lows remain in the price dataset. No historical

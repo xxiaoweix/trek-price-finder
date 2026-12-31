@@ -2,6 +2,7 @@
 """Append verified US weekly price snapshots, one minimum per UPC and scan date."""
 import argparse
 import json
+import subprocess
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -58,14 +59,32 @@ def append_snapshot(history, dataset):
     return history
 
 
+def backfill_history(history, prices_path):
+    """Import committed verified snapshots in chronological order (no network scan)."""
+    path = prices_path.as_posix()
+    commits = subprocess.check_output(
+        ["git", "log", "--reverse", "--format=%H", "--", path], text=True,
+    ).splitlines()
+    for commit in commits:
+        snapshot = json.loads(subprocess.check_output(["git", "show", f"{commit}:{path}"]))
+        if snapshot.get("nationwide") is not True or snapshot.get("profile") != "conus":
+            print(f"Skipping non-nationwide historic snapshot {commit[:8]}")
+            continue
+        append_snapshot(history, snapshot)
+    print(f"Backfilled {len(history['scans'])} verified historical scan dates")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prices", type=Path)
     parser.add_argument("history", type=Path)
+    parser.add_argument("--backfill", action="store_true", help="Read committed price snapshots")
     args = parser.parse_args()
     dataset = json.loads(args.prices.read_text())
     history = (json.loads(args.history.read_text()) if args.history.exists() else
                {"schema_version": 1, "scans": {}, "variants": {}})
+    if args.backfill and not args.history.exists():
+        backfill_history(history, args.prices)
     result = append_snapshot(history, dataset)
     tmp = args.history.with_suffix(".tmp")
     tmp.write_text(json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n")

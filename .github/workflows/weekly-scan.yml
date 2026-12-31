@@ -34,7 +34,12 @@ jobs:
         run: python scripts/refresh-catalog.py
       - name: Preserve previous verified price snapshot
         run: |
-          python scripts/price-history.py site/data/prices.json site/data/history.json
+          if [[ ! -f site/data/history.json ]]; then
+            if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then git fetch --unshallow; fi
+            python scripts/price-history.py --backfill site/data/prices.json site/data/history.json
+          else
+            python scripts/price-history.py site/data/prices.json site/data/history.json
+          fi
           python -c 'import json; print(json.load(open("site/data/prices.json"))["updated_at"])' > /tmp/previous-price-timestamp
       - name: Scan top sellers
         run: |
