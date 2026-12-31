@@ -29,6 +29,8 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: python -m pip install .
       - name: Refresh US catalog once per month
+        # Opt in only after the read-only live catalog canary succeeds on GitHub runners.
+        if: vars.ENABLE_TREK_CATALOG_REFRESH == 'true'
         id: catalog
         continue-on-error: true
         run: |

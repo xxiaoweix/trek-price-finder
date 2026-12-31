@@ -58,7 +58,7 @@ def rendered_catalog():
             for page_number in range(MAX_PAGES):
                 response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
                 if response is None or not response.ok:
-                    raise ValueError("Trek catalog page did not load successfully")
+                    raise ValueError(f"Trek catalog page did not load successfully (HTTP {response.status if response else 'unknown'})")
                 result_heading = page.get_by_role("heading", name=re.compile(r"^[\d,]+ Results$"))
                 result_heading.first.wait_for(timeout=60000)
                 total = int(re.search(r"[\d,]+", result_heading.first.inner_text()).group().replace(",", ""))
@@ -91,6 +91,25 @@ def rendered_catalog():
             raise ValueError(f"Catalog paging exceeded {MAX_PAGES} pages")
         finally:
             browser.close()
+
+
+def load_catalog_manifest(path: Path):
+    """Accept a complete code/name listing exported from the official UI.
+
+    The manifest is only discovery input: every addition is still checked
+    against the product API and the exact Locally UPC identity.
+    """
+    data = json.loads(path.read_text())
+    rows = data.get("products")
+    if (not isinstance(rows, list) or not rows or data.get("total") != len(rows)):
+        raise ValueError("Catalog manifest is not a complete product listing")
+    cards = {}
+    for row in rows:
+        code, name = str(row.get("code") or ""), str(row.get("name") or "").strip()
+        if not code.isdigit() or not name or code in cards:
+            raise ValueError("Invalid or duplicate catalog product in manifest")
+        cards[code] = CatalogProduct(code, name)
+    return list(cards.values())
 
 
 def discover(cards, family):
@@ -180,6 +199,7 @@ def main():
     parser.add_argument("--catalog", type=Path, default=Path("config/trek/top-sellers.yaml"))
     parser.add_argument("--marker", type=Path, default=Path("config/trek/catalog-refresh.json"))
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--cards-file", type=Path, help="Complete official catalog code/name manifest")
     args = parser.parse_args()
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     if args.marker.exists() and not args.force:
@@ -188,7 +208,7 @@ def main():
             return
     original = args.catalog.read_text()
     catalog = yaml.safe_load(original)
-    cards = rendered_catalog()
+    cards = load_catalog_manifest(args.cards_file) if args.cards_file else rendered_catalog()
     with HTTPClient() as http:
         additions = refresh(catalog, http, load_config(Path("examples/trek.yaml")), cards)
     # Preserve the original unless the catalog actually changed. Validate before replacing it.

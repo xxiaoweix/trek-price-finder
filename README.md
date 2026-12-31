@@ -93,13 +93,22 @@ that have no quote today. Missing observations are not a claim of no inventory.
 The existing recorded all-time lows remain in the price dataset. No historical
 prices are invented or interpolated.
 
-On the first weekly run of each UTC month, `scripts/refresh-catalog.py` reads every page of the JavaScript-rendered US all-bike catalog with
+When the repository variable `ENABLE_TREK_CATALOG_REFRESH` is set to `true`,
+the first weekly run of each UTC month `scripts/refresh-catalog.py` reads every page of the JavaScript-rendered US all-bike catalog with
 Playwright, filters to the ten existing families, reads variants and checks new
 UPC identities with Locally. Additions are append-only (old clearance models and
 colors remain). Catalog parsing/identity errors fail the refresh closed and the
 existing watch catalog is scanned instead. The watermark is recorded only
 after a successful refresh; a failed refresh is retried on the next weekly run.
 Changes to the catalog and history are pushed only after the existing nationwide
-publication gate passes and a fresh dataset is produced. Catalog search coverage
-depends on Trek's current search results; it is not a guarantee every unpublished
-product is visible.
+publication gate passes and a fresh dataset is produced. Catalog coverage depends on Trek's published catalogue.
+
+**Deployment guard:** the read-only browser catalog canary did not successfully
+load the Trek product listing from GitHub-hosted runners during development,
+although the ordinary public website showed 221 products. Leave the variable
+unset until a manual `Trek catalog discovery canary` workflow succeeds. The
+price scan and historical data do not require this flag. A complete official
+code/name listing can also be supplied to the script as
+`--cards-file catalog.json` (JSON object with `total` and `products`, each
+product containing `code` and `name`); exact UPC verification still applies.
+Do not bypass source access controls.

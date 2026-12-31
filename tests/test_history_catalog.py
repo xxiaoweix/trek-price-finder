@@ -71,3 +71,17 @@ def test_refresh_is_append_only_and_checks_identity(monkeypatch):
     assert retired in data["products"]
     assert data["products"][-1]["variants"][0]["upc"] == "301"
     assert refresh(data, None, None) == (0, 0)
+
+
+def test_manifest_needs_complete_unique_products(tmp_path):
+    import json
+
+    load = catalog["load_catalog_manifest"]
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps({"total": 1, "products": [
+        {"code": "77555", "name": "Domane SL 5 Gen 5"}]}))
+    assert load(path)[0].code == "77555"
+    path.write_text(json.dumps({"total": 2, "products": [
+        {"code": "77555", "name": "Domane SL 5 Gen 5"}]}))
+    with pytest.raises(ValueError):
+        load(path)

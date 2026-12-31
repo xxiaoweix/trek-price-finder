@@ -1,9 +1,5 @@
 name: Trek catalog discovery canary
 on:
-  pull_request:
-    paths:
-      - "scripts/refresh-catalog.py"
-      - ".github/workflows/catalog-canary.yml"
   workflow_dispatch:
 permissions:
   contents: read
