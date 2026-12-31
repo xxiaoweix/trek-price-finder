@@ -12,12 +12,14 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import quote
 
 import yaml
 
 from bike_price_alerts.brands.trek.config import load_config
 from bike_price_alerts.brands.trek.framework import (
+    CatalogProduct,
     _PRODUCT_URL,
     _SEARCH_URL,
     _attribute_labels,
@@ -29,6 +31,7 @@ from bike_price_alerts.brands.trek.product_scan import load_top_seller_watches
 from bike_price_alerts.core.http import HTTPClient
 
 MAX_PAGES = 12
+CATALOG_SEARCH_API = "https://api.trekbikes.com/occ/v2/us/products/search"
 EXCLUDE = re.compile(r"\b(?:framesets?|frame|kids?|junior|used|refurbished)\b", re.I)
 
 
@@ -42,19 +45,63 @@ def in_scope(name, family):
     )
 
 
+def discover_api(http, family):
+    """Read the public commerce catalog's structured search results if available."""
+    products = {}
+    for page in range(MAX_PAGES):
+        response = http.get(
+            CATALOG_SEARCH_API,
+            params={"query": family, "currentPage": page, "pageSize": 100, "fields": "FULL"},
+            headers={"Accept": "application/json"},
+        )
+        payload = response.json()
+        data = payload.get("data", payload)
+        if not isinstance(data, dict) or not isinstance(data.get("products"), list):
+            return []
+        rows = data["products"]
+        for row in rows:
+            code, name = str(row.get("code") or ""), str(row.get("name") or "")
+            if code.isdigit() and in_scope(name, family):
+                products[code] = CatalogProduct(code, name)
+        pagination = data.get("pagination") or {}
+        total_pages = pagination.get("totalPages")
+        if total_pages is not None:
+            if page + 1 >= int(total_pages):
+                return list(products.values())
+        elif len(rows) < 100:
+            return list(products.values())
+    raise ValueError(f"{family}: structured search paging exceeded {MAX_PAGES} pages")
+
+
 def discover(http, family):
+    try:
+        results = discover_api(http, family)
+    except HTTPError as exc:
+        if exc.code not in (400, 404, 405):
+            raise
+        results = []
+    except json.JSONDecodeError:
+        results = []
+    if results:
+        print(f"{family}: {len(results)} products from structured catalog")
+        return results
+
+    # The original CLI uses the public HTML search. Keep the initial URL
+    # unchanged, and only use the paging parameter after page one.
     products = {}
     seen_pages = set()
     for page in range(MAX_PAGES):
-        url = _SEARCH_URL.format(query=quote(family)) + f"&page={page}"
+        url = _SEARCH_URL.format(query=quote(family))
+        if page:
+            url += f"&page={page}"
         cards = _catalog_cards(http.get(url, headers={"Accept": "text/html"}).text)
         if not cards:
             if page == 0:
-                raise ValueError(f"{family}: no catalog cards")
+                raise ValueError(f"{family}: no catalog cards from structured or HTML search")
             break
         signature = tuple(sorted(card.code for card in cards))
         if signature in seen_pages:
-            break  # The site has repeated its last page.
+            break
         seen_pages.add(signature)
         for card in cards:
             if in_scope(card.name, family):
@@ -63,6 +110,7 @@ def discover(http, family):
         raise ValueError(f"{family}: catalog paging exceeded {MAX_PAGES} pages")
     if not products:
         raise ValueError(f"{family}: no in-scope complete bikes")
+    print(f"{family}: {len(products)} products from HTML catalog")
     return list(products.values())
 
 
