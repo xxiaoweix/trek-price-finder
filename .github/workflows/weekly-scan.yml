@@ -28,6 +28,29 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: python -m pip install .
+      - name: Refresh US catalog once per month
+        # Opt in only after the read-only live catalog canary succeeds on GitHub runners.
+        if: vars.ENABLE_TREK_CATALOG_REFRESH == 'true'
+        id: catalog
+        continue-on-error: true
+        run: |
+          month="$(date -u +%Y-%m)"
+          if [[ ! -f config/trek/catalog-refresh.json ]] || [[ "$(python -c 'import json; print(json.load(open("config/trek/catalog-refresh.json"))["month"])')" != "$month" ]]; then
+            python -m pip install "playwright>=1.49,<2"
+            python -m playwright install --with-deps chromium
+            python scripts/refresh-catalog.py
+          else
+            echo "Catalog already checked this month"
+          fi
+      - name: Preserve previous verified price snapshot
+        run: |
+          if [[ ! -f site/data/history.json ]]; then
+            if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then git fetch --unshallow; fi
+            python scripts/price-history.py --backfill site/data/prices.json site/data/history.json
+          else
+            python scripts/price-history.py site/data/prices.json site/data/history.json
+          fi
+          python -c 'import json; print(json.load(open("site/data/prices.json"))["updated_at"])' > /tmp/previous-price-timestamp
       - name: Scan top sellers
         run: |
           set -euo pipefail
@@ -37,6 +60,10 @@ jobs:
             --out site/data/prices.json \
             --no-resume \
             --fail-on-partial
+      - name: Record successful price history
+        run: |
+          python -c 'import json; from datetime import datetime; before=datetime.fromisoformat(open("/tmp/previous-price-timestamp").read().strip()); after=datetime.fromisoformat(json.load(open("site/data/prices.json"))["updated_at"]); assert after > before, "Price scan did not produce a fresh dataset"'
+          python scripts/price-history.py site/data/prices.json site/data/history.json
       - uses: actions/upload-artifact@v6
         with:
           name: trek-top-sellers-${{ github.run_id }}
@@ -46,7 +73,11 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site/data/prices.json
+          git add site/data/prices.json site/data/history.json config/trek/top-sellers.yaml
+          if [[ -f config/trek/catalog-refresh.json ]]; then git add config/trek/catalog-refresh.json; fi
           git diff --cached --quiet && exit 0
           git commit -m "Update Trek top-seller prices"
           git push
+      - name: Report catalog discovery warning
+        if: steps.catalog.outcome == 'failure'
+        run: echo "::warning::Monthly catalog discovery failed; existing catalog was preserved. Review refresh-catalog logs."

@@ -22,6 +22,7 @@
         <div id="filter-list" class="filter-list"></div>
         <button type="button" id="clear" class="clear" hidden>Clear all</button>
       </form>
+      <button type="button" id="open-history" hidden>Browse price history</button>
       <p id="result-count" aria-live="polite"></p>
       <div class="table-wrap">
         <table id="offers" hidden>
@@ -49,6 +50,16 @@
           <select id="per-page"></select>
         </label>
       </nav>
+      <dialog id="history-dialog" aria-labelledby="history-title">
+        <h2 id="history-title"></h2>
+        <p>Nationwide verified in-stock minimum, not restricted to the selected state.
+          Missing quotes do not prove that the bike is out of stock.</p>
+        <label>Configuration <select id="history-variant"></select></label>
+        <label>Period <select id="history-days"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="365">365 days</option></select></label>
+        <p id="history-summary" aria-live="polite"></p>
+        <ul id="history-points"></ul>
+        <button type="button" id="history-close">Close</button>
+      </dialog>
       <footer>
         <p>This page reads a saved price file in your browser. It does not contact Locally.</p>
         <p>

@@ -1,0 +1,28 @@
+name: Trek catalog discovery canary
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: trek-catalog-discovery-canary
+  cancel-in-progress: true
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: src
+      TRACKER_MIN_HOST_INTERVAL_SECONDS: "0.5"
+      TRACKER_GLOBAL_MIN_INTERVAL_SECONDS: "0.5"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . "playwright>=1.49,<2"
+      - run: python -m playwright install --with-deps chromium
+      - name: Discover live Trek catalog without changing production
+        run: |
+          cp config/trek/top-sellers.yaml /tmp/catalog-canary.yaml
+          python scripts/refresh-catalog.py --force --catalog /tmp/catalog-canary.yaml --marker /tmp/catalog-canary.json
+          cat /tmp/catalog-canary.json

@@ -381,3 +381,12 @@ footer p { margin: 0 0 10px; }
   .hide-seen .seen { display: none; }
   .per-page { margin-left: 0; }
 }
+
+#history-dialog { width: min(94vw, 650px); max-height: 85vh; overflow: auto; border-radius: 12px; padding: 24px; }
+#history-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+#history-points { list-style: none; padding: 0; }
+#history-points li { display: grid; grid-template-columns: 100px 1fr 128px; align-items: center; gap: 8px; margin: 8px 0; }
+.history-bar { display: block; height: 14px; background: #497ba7; border-radius: 3px; }
+#history-points strong { text-align: right; font-variant-numeric: tabular-nums; }
+
+#history-variant { max-width: 100%; }
