@@ -23,7 +23,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: python -m pip install .
+      - run: python -m pip install . "playwright>=1.49,<2"
+      - run: python -m playwright install --with-deps chromium
       - name: Discover live Trek catalog without changing production
         run: |
           cp config/trek/top-sellers.yaml /tmp/catalog-canary.yaml

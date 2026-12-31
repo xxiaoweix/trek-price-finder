@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Monthly, append-only discovery of US bikes in the ten existing families.
 
-Catalog card and product parsing are shared with the existing Trek CLI.
+The public JavaScript-rendered all-bike listing is the catalog source;
+product variant parsing is shared with the existing Trek CLI.
 No listing is removed, and additions require exact UPC/size/color plus a
 Locally identity consistent with all other variants of its product.
 """
@@ -12,8 +13,7 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import urlparse
 
 import yaml
 
@@ -21,9 +21,7 @@ from bike_price_alerts.brands.trek.config import load_config
 from bike_price_alerts.brands.trek.framework import (
     CatalogProduct,
     _PRODUCT_URL,
-    _SEARCH_URL,
     _attribute_labels,
-    _catalog_cards,
     _locally_identity,
     _variant_size_color,
 )
@@ -31,7 +29,8 @@ from bike_price_alerts.brands.trek.product_scan import load_top_seller_watches
 from bike_price_alerts.core.http import HTTPClient
 
 MAX_PAGES = 12
-CATALOG_SEARCH_API = "https://api.trekbikes.com/occ/v2/us/products/search"
+CATALOG_URL = "https://www.trekbikes.com/us/en_US/bikes/c/B100/"
+PAGE_SIZE = 72
 EXCLUDE = re.compile(r"\b(?:framesets?|frame|kids?|junior|used|refurbished)\b", re.I)
 
 
@@ -45,73 +44,61 @@ def in_scope(name, family):
     )
 
 
-def discover_api(http, family):
-    """Read the public commerce catalog's structured search results if available."""
-    products = {}
-    for page in range(MAX_PAGES):
-        response = http.get(
-            CATALOG_SEARCH_API,
-            params={"query": family, "currentPage": page, "pageSize": 100, "fields": "FULL"},
-            headers={"Accept": "application/json"},
-        )
-        payload = response.json()
-        data = payload.get("data", payload)
-        if not isinstance(data, dict) or not isinstance(data.get("products"), list):
-            return []
-        rows = data["products"]
-        for row in rows:
-            code, name = str(row.get("code") or ""), str(row.get("name") or "")
-            if code.isdigit() and in_scope(name, family):
-                products[code] = CatalogProduct(code, name)
-        pagination = data.get("pagination") or {}
-        total_pages = pagination.get("totalPages")
-        if total_pages is not None:
-            if page + 1 >= int(total_pages):
-                return list(products.values())
-        elif len(rows) < 100:
-            return list(products.values())
-    raise ValueError(f"{family}: structured search paging exceeded {MAX_PAGES} pages")
+def rendered_catalog():
+    """Read the normal publicly rendered all-bike list and verify all pages."""
+    from playwright.sync_api import sync_playwright
+
+    cards = {}
+    url = f"{CATALOG_URL}?pageSize={PAGE_SIZE}"
+    expected_total = None
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(locale="en-US")
+            for page_number in range(MAX_PAGES):
+                response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                if response is None or not response.ok:
+                    raise ValueError("Trek catalog page did not load successfully")
+                result_heading = page.get_by_role("heading", name=re.compile(r"^[\d,]+ Results$"))
+                result_heading.first.wait_for(timeout=60000)
+                total = int(re.search(r"[\d,]+", result_heading.first.inner_text()).group().replace(",", ""))
+                if expected_total is None:
+                    expected_total = total
+                if expected_total != total:
+                    raise ValueError("Catalog result count changed during pagination")
+                expected_count = min(PAGE_SIZE, total - len(cards))
+                page.wait_for_function(
+                    "expected => document.querySelectorAll('[id^=product-heading-]').length === expected",
+                    arg=expected_count, timeout=60000,
+                )
+                rows = page.locator("[id^=product-heading-]").evaluate_all(
+                    "els => els.map(el => ({code: el.id.replace('product-heading-', ''), name: el.innerText.trim()}))"
+                )
+                for row in rows:
+                    if not row["code"].isdigit() or not row["name"] or row["code"] in cards:
+                        raise ValueError("Missing or duplicate catalog product across pages")
+                    cards[row["code"]] = CatalogProduct(row["code"], row["name"])
+                print(f"Catalog page {page_number + 1}: {len(cards)}/{total} products", flush=True)
+                if len(cards) == total:
+                    return list(cards.values())
+                next_page = page.get_by_role("link", name="Next page", exact=True)
+                href = next_page.get_attribute("href")
+                if not href or urlparse(href).netloc != "www.trekbikes.com" or urlparse(href).path != urlparse(CATALOG_URL).path:
+                    raise ValueError("Missing or unexpected catalog next page")
+                if href == url:
+                    raise ValueError("Catalog pagination did not advance")
+                url = href
+            raise ValueError(f"Catalog paging exceeded {MAX_PAGES} pages")
+        finally:
+            browser.close()
 
 
-def discover(http, family):
-    try:
-        results = discover_api(http, family)
-    except HTTPError as exc:
-        if exc.code not in (400, 404, 405):
-            raise
-        results = []
-    except json.JSONDecodeError:
-        results = []
-    if results:
-        print(f"{family}: {len(results)} products from structured catalog")
-        return results
-
-    # The original CLI uses the public HTML search. Keep the initial URL
-    # unchanged, and only use the paging parameter after page one.
-    products = {}
-    seen_pages = set()
-    for page in range(MAX_PAGES):
-        url = _SEARCH_URL.format(query=quote(family))
-        if page:
-            url += f"&page={page}"
-        cards = _catalog_cards(http.get(url, headers={"Accept": "text/html"}).text)
-        if not cards:
-            if page == 0:
-                raise ValueError(f"{family}: no catalog cards from structured or HTML search")
-            break
-        signature = tuple(sorted(card.code for card in cards))
-        if signature in seen_pages:
-            break
-        seen_pages.add(signature)
-        for card in cards:
-            if in_scope(card.name, family):
-                products[card.code] = card
-    else:
-        raise ValueError(f"{family}: catalog paging exceeded {MAX_PAGES} pages")
+def discover(cards, family):
+    products = [card for card in cards if in_scope(card.name, family)]
     if not products:
         raise ValueError(f"{family}: no in-scope complete bikes")
-    print(f"{family}: {len(products)} products from HTML catalog")
-    return list(products.values())
+    print(f"{family}: {len(products)} products from rendered US catalog")
+    return products
 
 
 def variant_rows(http, card):
@@ -137,12 +124,12 @@ def variant_rows(http, card):
     return list(rows.values())
 
 
-def refresh(catalog, http, config):
+def refresh(catalog, http, config, cards=None):
     products = catalog["products"]
     by_upc = {str(v["upc"]): p for p in products for v in p["variants"]}
     added_products = added_variants = 0
     for family in catalog["families"]:
-        for card in discover(http, family["family"]):
+        for card in discover(cards, family["family"]):
             rows = variant_rows(http, card)
             existing = {p["key"]: p for r in rows if (p := by_upc.get(r["upc"])) is not None}
             if len(existing) > 1:
@@ -171,7 +158,7 @@ def refresh(catalog, http, config):
                     "category": family["category"],
                     "name": card.name,
                     "style": style,
-                    "source": _SEARCH_URL.format(query=quote(family["family"])),
+                    "source": CATALOG_URL,
                     "evidence": "Trek US catalog product " + card.code + "; Locally UPC identity verified",
                     "probe_upc": fresh[0]["upc"],
                     "variants": [],
@@ -201,8 +188,9 @@ def main():
             return
     original = args.catalog.read_text()
     catalog = yaml.safe_load(original)
+    cards = rendered_catalog()
     with HTTPClient() as http:
-        additions = refresh(catalog, http, load_config(Path("examples/trek.yaml")))
+        additions = refresh(catalog, http, load_config(Path("examples/trek.yaml")), cards)
     # Preserve the original unless the catalog actually changed. Validate before replacing it.
     if any(additions):
         header = "\n".join(line for line in original.splitlines() if line.startswith("#")) + "\n"

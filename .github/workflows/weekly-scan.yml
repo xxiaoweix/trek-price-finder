@@ -31,7 +31,15 @@ jobs:
       - name: Refresh US catalog once per month
         id: catalog
         continue-on-error: true
-        run: python scripts/refresh-catalog.py
+        run: |
+          month="$(date -u +%Y-%m)"
+          if [[ ! -f config/trek/catalog-refresh.json ]] || [[ "$(python -c 'import json; print(json.load(open("config/trek/catalog-refresh.json"))["month"])')" != "$month" ]]; then
+            python -m pip install "playwright>=1.49,<2"
+            python -m playwright install --with-deps chromium
+            python scripts/refresh-catalog.py
+          else
+            echo "Catalog already checked this month"
+          fi
       - name: Preserve previous verified price snapshot
         run: |
           if [[ ! -f site/data/history.json ]]; then

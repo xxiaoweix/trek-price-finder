@@ -93,8 +93,8 @@ that have no quote today. Missing observations are not a claim of no inventory.
 The existing recorded all-time lows remain in the price dataset. No historical
 prices are invented or interpolated.
 
-On the first weekly run of each UTC month, `scripts/refresh-catalog.py` searches
-the ten existing families in the US Trek catalog, reads variants and checks new
+On the first weekly run of each UTC month, `scripts/refresh-catalog.py` reads every page of the JavaScript-rendered US all-bike catalog with
+Playwright, filters to the ten existing families, reads variants and checks new
 UPC identities with Locally. Additions are append-only (old clearance models and
 colors remain). Catalog parsing/identity errors fail the refresh closed and the
 existing watch catalog is scanned instead. The watermark is recorded only
